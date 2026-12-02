@@ -133,6 +133,34 @@ class ParserTest {
         assertTrue("<em>Clark</em>" in page.chapters[0].html)
     }
 
+    @Test fun parsesChapterAndWorkNotes() {
+        val page = Ao3Parser.parseDownload(
+            """<div id="preface"><div class="meta"><dl class="tags"><dt>Stats:</dt><dd>Published: 2020-01-01 Words: 50 Chapters: 2/2</dd></dl><h1>T</h1>
+                 <p>Summary</p><blockquote class="userstuff"><p>Work summary.</p></blockquote>
+                 <p>Notes</p><blockquote class="userstuff"><p>Work start note.</p></blockquote>
+                 <p>See the end of the work for more notes</p></div></div>
+               <div id="chapters" class="userstuff">
+                 <div class="meta group"><h2 class="heading">Chapter 1</h2>
+                   <p>Summary</p><blockquote class="userstuff"><p>Ch1 summary.</p></blockquote>
+                   <p>Notes</p><blockquote class="userstuff"><p>Ch1 note.</p></blockquote>
+                   <p class="jump">(See the end of the chapter for more notes.)</p></div>
+                 <div class="userstuff"><p>One.</p></div>
+                 <div class="meta"><h3>Notes:</h3><blockquote class="userstuff"><p>Ch1 end note.</p></blockquote></div>
+                 <div class="meta group"><h2 class="heading">Chapter 2</h2></div>
+                 <div class="userstuff"><p>Two.</p></div>
+               </div>
+               <div id="afterword"><h2 class="toc-heading">Afterword</h2><div class="meta"><h3>End Notes</h3><blockquote class="userstuff"><p>Work end note.</p></blockquote></div></div>""", 7,
+        )
+        assertEquals("Work summary.", page.info.summary)
+        assertTrue("Work start note." in page.notes.start && "Work summary" !in page.notes.start)
+        assertTrue("Work end note." in page.notes.end)
+        val c1 = page.chapters[0].notes
+        assertTrue("Ch1 summary." in c1.summary)
+        assertTrue("Ch1 note." in c1.start)
+        assertTrue("Ch1 end note." in c1.end)
+        assertTrue(page.chapters[1].notes.isEmpty)
+    }
+
     @Test fun parsesSingleChapterDownload() {
         val page = Ao3Parser.parseDownload(
             """<div id="preface"><div class="meta"><dl class="tags"><dt>Stats:</dt><dd>Published: 2020-01-01 Words: 50 Chapters: 1/1</dd></dl><h1>Short</h1></div></div>

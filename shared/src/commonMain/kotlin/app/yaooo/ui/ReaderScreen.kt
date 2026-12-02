@@ -43,6 +43,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 
+/** A labelled block of author's notes, pre-parsed so composition stays cheap. */
+class NoteSection(val label: String, val blocks: List<Block>)
+
+private fun noteSection(label: String, html: String) =
+    html.takeIf { it.isNotBlank() }?.let { NoteSection(label, ContentParser.parse(it)) }
+
 class ReaderState(
     val workId: Long,
     startPosition: Int,
@@ -56,6 +62,9 @@ class ReaderState(
     var loading by mutableStateOf(true)
     var error by mutableStateOf<String?>(null)
     var restoreIndex by mutableStateOf(0)
+    var header by mutableStateOf<List<NoteSection>>(emptyList())
+    var footer by mutableStateOf<List<NoteSection>>(emptyList())
+    private var workNotes = Notes()
     var generation by mutableStateOf(0) // bumps whenever a new chapter body is ready
 
     init {
@@ -63,6 +72,7 @@ class ReaderState(
         scope.launch {
             try {
                 chapters = repo.loadWork(workId).chapters
+                workNotes = try { repo.workNotes(workId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Throwable) { Notes() }
                 if (chapters.isEmpty()) error("This work has no readable chapters.")
                 open(position, restoreSaved = true)
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -77,6 +87,17 @@ class ReaderState(
             try {
                 val c = repo.chapter(workId, ref.position)
                 blocks = ContentParser.parse(c.html)
+                val first = ref.position == chapters.first().position
+                val last = ref.position == chapters.last().position
+                header = listOfNotNull(
+                    if (first) noteSection("Work notes", workNotes.start) else null,
+                    noteSection("Chapter summary", c.notes.summary),
+                    noteSection("Chapter notes", c.notes.start),
+                )
+                footer = listOfNotNull(
+                    noteSection("Chapter end notes", c.notes.end),
+                    if (last) noteSection("Work end notes", workNotes.end) else null,
+                )
                 title = c.title.ifBlank { ref.title }
                 position = ref.position
                 val saved = if (restoreSaved) repo.progress(workId)?.takeIf { it.position == ref.position }?.blockIndex else null
@@ -110,15 +131,17 @@ fun ReaderScreen(state: ReaderState, prefs: ReaderPrefs, onPrefs: (ReaderPrefs) 
     PlatformBackHandler(true, onBack)
 
     // Restore scroll when a chapter finishes loading; persist (debounced) while reading.
+    // The notes header (when present) is list item 0, so body paragraphs are shifted by one.
+    val offset = if (state.header.isNotEmpty()) 1 else 0
     LaunchedEffect(state.generation) {
-        listState.scrollToItem(state.restoreIndex.coerceIn(0, (state.blocks.size - 1).coerceAtLeast(0)))
+        listState.scrollToItem(state.restoreIndex.coerceIn(0, (state.blocks.size - 1).coerceAtLeast(0)) + offset)
     }
     LaunchedEffect(state.generation) {
-        snapshotFlow { listState.firstVisibleItemIndex }.debounce(300).collect { state.saveScroll(it) }
+        snapshotFlow { listState.firstVisibleItemIndex }.debounce(300).collect { state.saveScroll((it - offset).coerceAtLeast(0)) }
     }
     // Leaving the reader (back, app switch, process teardown of the screen) must not lose the last <300 ms of scrolling.
     DisposableEffect(state) {
-        onDispose { state.saveScroll(listState.firstVisibleItemIndex) }
+        onDispose { state.saveScroll((listState.firstVisibleItemIndex - offset).coerceAtLeast(0)) }
     }
 
     Scaffold(
@@ -151,7 +174,9 @@ fun ReaderScreen(state: ReaderState, prefs: ReaderPrefs, onPrefs: (ReaderPrefs) 
                     contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
                     verticalArrangement = Arrangement.spacedBy((8 * prefs.fontScale).dp),
                 ) {
+                    if (state.header.isNotEmpty()) item(key = "notes-header") { NotesCard(state.header, prefs, state.generation) }
                     itemsIndexed(state.blocks) { _, b -> BlockView(b, prefs) }
+                    if (state.footer.isNotEmpty()) item(key = "notes-footer") { NotesCard(state.footer, prefs, state.generation) }
                     item {
                         Row(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalArrangement = Arrangement.Center) {
                             if (state.hasNext) Button(state::next) { Text("Next chapter") }
@@ -182,6 +207,29 @@ fun ReaderScreen(state: ReaderState, prefs: ReaderPrefs, onPrefs: (ReaderPrefs) 
                     headlineContent = { Text(ch.title.ifBlank { "Chapter ${ch.position}" }, fontWeight = if (ch.position == state.position) FontWeight.Bold else null) },
                     modifier = Modifier.clickable { showChapters = false; state.open(ch.position) },
                 )
+            }
+        }
+    }
+}
+
+/** Collapsible author's-notes card shown above/below a chapter. */
+@Composable
+private fun NotesCard(sections: List<NoteSection>, prefs: ReaderPrefs, generation: Int) {
+    val small = remember(prefs) { prefs.copy(fontScale = prefs.fontScale * 0.9f) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        for (section in sections) {
+            var expanded by remember(generation, section.label) { mutableStateOf(true) }
+            Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceVariant) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy((6 * prefs.fontScale).dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable(remember { MutableInteractionSource() }, null) { expanded = !expanded },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(section.label, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text(if (expanded) "Hide" else "Show", style = MaterialTheme.typography.labelSmall)
+                    }
+                    if (expanded) section.blocks.forEach { BlockView(it, small) }
+                }
             }
         }
     }
