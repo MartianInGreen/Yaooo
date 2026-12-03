@@ -114,14 +114,32 @@ object Ao3Parser {
 
         val chapters = mutableListOf<ChapterContent>()
         var pendingTitle: String? = null
+        var pendingNotes = Notes()
+        // Work-level notes: labelled blockquotes in the preface (start) and in the afterword (end).
+        var workNotes = Notes()
+        preface?.let { workNotes = workNotes.copy(start = notesIn(it, NoteSlot.START).start) }
+        doc.selectFirst("#afterword")?.let { workNotes = workNotes.copy(end = notesIn(it, NoteSlot.END).end) }
         for (child in root.children()) {
             when {
-                child.normalName() == "div" && child.hasClass("meta") ->
-                    pendingTitle = child.selectFirst("h2")?.text()?.replace(Regex("\\s+"), " ")?.trim()
+                child.normalName() == "div" && child.hasClass("meta") -> {
+                    val heading = child.selectFirst("h2")
+                    if (heading != null) {
+                        pendingTitle = heading.text().replace(Regex("\\s+"), " ").trim()
+                        pendingNotes = notesIn(child, NoteSlot.START)
+                    } else if (chapters.isNotEmpty()) {
+                        // A heading-less meta block after a chapter body holds that chapter's end notes.
+                        val last = chapters.last()
+                        val extra = notesIn(child, NoteSlot.END)
+                        chapters[chapters.lastIndex] = last.copy(
+                            notes = last.notes.copy(end = joinHtml(last.notes.end, extra.end, extra.start)),
+                        )
+                    } else pendingNotes = notesIn(child, NoteSlot.START)
+                }
                 child.normalName() == "div" && child.hasClass("userstuff") -> {
                     val n = chapters.size + 1
-                    chapters += ChapterContent(n, null, pendingTitle?.ifBlank { null } ?: "Chapter $n", child.html())
+                    chapters += ChapterContent(n, null, pendingTitle?.ifBlank { null } ?: "Chapter $n", child.html(), pendingNotes)
                     pendingTitle = null
+                    pendingNotes = Notes()
                 }
             }
         }
@@ -129,7 +147,44 @@ object Ao3Parser {
             chapters += ChapterContent(1, null, "Chapter 1", root.html())
         }
         if (chapters.isEmpty()) throw Ao3Exception(diagnose(html, doc), retryable = true)
-        return WorkPage(info.copy(chaptersCurrent = maxOf(info.chaptersCurrent, chapters.size)), chapters)
+        return WorkPage(info.copy(chaptersCurrent = maxOf(info.chaptersCurrent, chapters.size)), chapters, workNotes)
+    }
+
+    private enum class NoteSlot { SUMMARY, START, END }
+
+    private fun joinHtml(vararg parts: String) = parts.filter { it.isNotBlank() }.joinToString("\n")
+
+    /**
+     * Collects the author's notes inside [container]. AO3 downloads label each `blockquote.userstuff` with a
+     * preceding `<p>`/heading ("Summary", "Notes", "End Notes"); [default] is used for unlabelled blockquotes.
+     * The work summary in the preface is skipped here (it lives in [WorkInfo.summary]) unless it is a chapter's.
+     */
+    private fun notesIn(container: Element, default: NoteSlot): Notes {
+        var slot = default
+        val summary = mutableListOf<String>(); val start = mutableListOf<String>(); val end = mutableListOf<String>()
+        val inPreface = container.id() == "preface" || container.parents().any { it.id() == "preface" }
+        for (el in container.select("p, h3, h4, blockquote.userstuff")) {
+            if (el.parents().any { it.normalName() == "blockquote" }) continue
+            if (el.normalName() != "blockquote") {
+                val t = el.text().trim().trimEnd(':').lowercase()
+                slot = when {
+                    t.startsWith("see the end") || t.startsWith("(see the end") -> slot
+                    t.startsWith("summary") -> NoteSlot.SUMMARY
+                    t.startsWith("end note") || t.startsWith("afterword") -> NoteSlot.END
+                    t.startsWith("note") -> NoteSlot.START
+                    else -> slot
+                }
+                continue
+            }
+            val h = el.html().trim()
+            if (h.isEmpty()) continue
+            when (slot) {
+                NoteSlot.SUMMARY -> if (!inPreface) summary += h
+                NoteSlot.START -> start += h
+                NoteSlot.END -> end += h
+            }
+        }
+        return Notes(summary.joinToString("\n"), start.joinToString("\n"), end.joinToString("\n"))
     }
 
     /** Parses `/works/ID/navigate`: one entry per published chapter. */

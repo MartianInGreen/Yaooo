@@ -84,11 +84,20 @@ class Repository(
     /** Chapter body from the offline copy if present, otherwise from the freshly downloaded work. */
     suspend fun chapter(workId: Long, position: Int): ChapterContent {
         q.selectChapter(workId, position.toLong()).executeAsOneOrNull()?.let {
-            return ChapterContent(position, it.ao3_id, it.title, it.content)
+            return ChapterContent(position, it.ao3_id, it.title, it.content, Notes(it.summary_html, it.notes_start, it.notes_end))
         }
         val page = fetchPage(workId, null)
         return page.chapters.firstOrNull { it.position == position }
             ?: throw Ao3Exception("Chapter $position not found.")
+    }
+
+    /** Author's notes for the whole work (before the first chapter / after the last). */
+    suspend fun workNotes(id: Long): Notes {
+        val known = libraryWork(id)
+        if (known != null && known.downloaded && offlineChapters(id).isNotEmpty()) {
+            q.selectWorkNotes(id).executeAsOneOrNull()?.let { return Notes(start = it.notes_start, end = it.notes_end) }
+        }
+        return fetchPage(id, null).notes
     }
 
     // ---- library ----------------------------------------------------------------------------------------------
@@ -122,7 +131,10 @@ class Repository(
         db.transaction {
             upsert(info)
             q.deleteChaptersFor(id)
-            page.chapters.forEach { q.insertChapter(id, it.position.toLong(), it.ao3Id, it.title, it.html) }
+            q.setWorkNotes(page.notes.start, page.notes.end, id)
+            page.chapters.forEach {
+                q.insertChapter(id, it.position.toLong(), it.ao3Id, it.title, it.html, it.notes.summary, it.notes.start, it.notes.end)
+            }
             q.setDownloaded(1, id)
             q.clearUnread(id)
         }

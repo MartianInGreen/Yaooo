@@ -28,7 +28,9 @@ CREATE TABLE work (
     known_chapters INTEGER NOT NULL DEFAULT 0,
     unread_new INTEGER NOT NULL DEFAULT 0,
     last_checked INTEGER NOT NULL DEFAULT 0,
-    finished INTEGER NOT NULL DEFAULT 0
+    finished INTEGER NOT NULL DEFAULT 0,
+    notes_start TEXT NOT NULL DEFAULT '',
+    notes_end TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX work_bookmarked ON work(bookmarked, bookmarked_at);
@@ -39,6 +41,9 @@ CREATE TABLE chapter (
     ao3_id INTEGER,
     title TEXT NOT NULL,
     content TEXT NOT NULL,
+    summary_html TEXT NOT NULL DEFAULT '',
+    notes_start TEXT NOT NULL DEFAULT '',
+    notes_end TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (work_id, position)
 );
 
@@ -103,7 +108,14 @@ deleteChaptersFor:
 DELETE FROM chapter WHERE work_id = ?;
 
 insertChapter:
-INSERT OR REPLACE INTO chapter(work_id, position, ao3_id, title, content) VALUES (?, ?, ?, ?, ?);
+INSERT OR REPLACE INTO chapter(work_id, position, ao3_id, title, content, summary_html, notes_start, notes_end)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+setWorkNotes:
+UPDATE work SET notes_start = ?, notes_end = ? WHERE id = ?;
+
+selectWorkNotes:
+SELECT notes_start, notes_end FROM work WHERE id = ?;
 
 selectChapter:
 SELECT * FROM chapter WHERE work_id = ? AND position = ?;

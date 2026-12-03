@@ -40,12 +40,23 @@ data class LibraryWork(
 
 data class ChapterRef(val position: Int, val ao3Id: Long?, val title: String, val date: String = "")
 
-data class ChapterContent(val position: Int, val ao3Id: Long?, val title: String, val html: String)
+/** Author's notes as HTML fragments (the inner HTML of AO3's `blockquote.userstuff`); empty string = absent. */
+data class Notes(val summary: String = "", val start: String = "", val end: String = "") {
+    val isEmpty get() = summary.isBlank() && start.isBlank() && end.isBlank()
+}
+
+data class ChapterContent(
+    val position: Int,
+    val ao3Id: Long?,
+    val title: String,
+    val html: String,
+    val notes: Notes = Notes(),
+)
 
 data class SearchPage(val works: List<WorkInfo>, val totalFound: Long?, val totalPages: Int)
 
 /** Result of parsing a `/works/ID` page; contains whichever chapters were present on that page. */
-data class WorkPage(val info: WorkInfo, val chapters: List<ChapterContent>)
+data class WorkPage(val info: WorkInfo, val chapters: List<ChapterContent>, val notes: Notes = Notes())
 
 enum class TagType(val label: String, val autocompletePath: String, val param: String) {
     FANDOM("Fandom", "fandom", "fandom_names"),
